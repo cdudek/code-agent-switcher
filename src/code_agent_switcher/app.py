@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 import rumps
-from Foundation import NSOperationQueue
+from Foundation import NSBundle, NSOperationQueue
 
 from code_agent_switcher import keychain
 from code_agent_switcher.auto_switch import (
@@ -19,22 +19,14 @@ from code_agent_switcher.auto_switch import (
 )
 from code_agent_switcher.codex_core import (
     check_codex_cli,
-    live_codex_email,
     import_current_codex_account,
     switch_codex_account,
     add_new_codex_account,
     remove_codex_account,
-    CodexCredentialsExpiredError,
-)
-from code_agent_switcher.codex_usage import (
-    fetch_active_codex_usage,
-    fetch_codex_usage_for_account,
-    codex_usage_state,
 )
 from code_agent_switcher.config import (
     load_accounts,
     get_active_account,
-    set_active_account,
     load_settings,
     sort_accounts,
     ref_email,
@@ -44,18 +36,18 @@ from code_agent_switcher.config import (
 )
 from code_agent_switcher import updater
 from code_agent_switcher.icons import icon_path
+from code_agent_switcher.cli import install_shim
 from code_agent_switcher.core import (
-    live_claude_org,
     snapshot_service,
     check_claude_cli,
-    live_claude_email,
     import_current_account,
+    is_expired_session,
+    live_active_ref,
     switch_account,
     add_new_account,
     remove_saved_account,
-    ClaudeCredentialsExpiredError,
 )
-from code_agent_switcher.usage import fetch_usage_detail_for_account, fetch_active_usage_detail, claude_usage_state
+from code_agent_switcher.usage import fetch_account_usage_state
 from code_agent_switcher.usage_state import UsageState
 from code_agent_switcher.ledger import load_records, since_days, tokens_between
 from code_agent_switcher.report import write_report
@@ -106,15 +98,6 @@ EXPIRED_SESSION_MESSAGE = (
     "Signing in to this account somewhere else ended this saved session. "
     "Only one sign-in stays valid at a time."
 )
-
-
-def is_expired_session(exc: BaseException) -> bool:
-    """True when a switch failed because the saved sign-in was revoked.
-
-    Worth its own dialog rather than the generic error alert: nothing is broken,
-    the account just needs signing in again, and the user can act on it from here.
-    """
-    return isinstance(exc, (ClaudeCredentialsExpiredError, CodexCredentialsExpiredError))
 
 
 def expired_session_action(button: int) -> str:
@@ -234,6 +217,7 @@ class ClaudeSwitcherApp(rumps.App):
 
     def _rebuild_menu(self):
         """Draw the panel: a reading at the top, the controls under it."""
+        self._config_seen = self._config_mtime()
         accounts = sort_accounts(load_accounts(self.config_path))
         self.menu.clear()
         self._usage_items = {}
@@ -282,6 +266,10 @@ class ClaudeSwitcherApp(rumps.App):
                                      callback=self._on_usage_report)
         ui.set_symbol(report_item, "chart.bar")
         self.menu.add(report_item)
+
+        cli_item = rumps.MenuItem("Install Command Line Tool…", callback=self._on_install_cli)
+        ui.set_symbol(cli_item, "terminal")
+        self.menu.add(cli_item)
 
         self.menu.add(rumps.separator)
         settings = rumps.MenuItem("Settings")
@@ -479,34 +467,7 @@ class ClaudeSwitcherApp(rumps.App):
         personal plan can share one, so the organisation decides between them
         when ~/.claude.json records it.
         """
-        try:
-            if provider == "claude":
-                email, org = live_claude_email(), live_claude_org()
-            else:
-                email, org = live_codex_email(), None
-        except Exception:
-            return None
-        if not email:
-            return None
-
-        candidates = [
-            a for a in load_accounts(self.config_path)
-            if a.provider == provider and a.email == email
-        ]
-        match = None
-        if org:
-            match = next((a for a in candidates if a.org_uuid == org), None)
-        if match is None:
-            match = next((a for a in candidates if not a.org_uuid), None)
-        if match is None and len(candidates) == 1:
-            match = candidates[0]
-        if match is None:
-            return None
-
-        recorded = get_active_account(self.config_path, provider=provider)
-        if (recorded.ref if recorded else None) != match.ref:
-            set_active_account(match.ref, self.config_path, provider=provider)
-        return match.ref
+        return live_active_ref(provider, self.config_path)
 
     def _add_auto_switch_menu(self, parent):
         settings = load_settings(self.config_path)
@@ -859,25 +820,7 @@ class ClaudeSwitcherApp(rumps.App):
         return (provider, ref) if ref else None
 
     def _fetch_usage_state(self, account, is_live: bool) -> UsageState:
-        try:
-            if account.provider == "claude":
-                usage, reason = (
-                    fetch_active_usage_detail()
-                    if is_live
-                    else fetch_usage_detail_for_account(account.ref)
-                )
-                return claude_usage_state(usage, reason)
-            if account.provider == "codex":
-                usage = (
-                    fetch_active_codex_usage()
-                    if is_live
-                    else fetch_codex_usage_for_account(account.email)
-                )
-                return codex_usage_state(usage)
-        except Exception:
-            pass
-        return UsageState(available=False, display="Usage unavailable",
-                          reason="the app hit an unexpected error")
+        return fetch_account_usage_state(account, is_live)
 
     def _budget_rates(self) -> dict[tuple[str, str], float]:
         """Tokens per one percent, per account and window, from the recorded series.
@@ -1023,8 +966,38 @@ class ClaudeSwitcherApp(rumps.App):
 
         threading.Thread(target=_work, daemon=True).start()
 
+    def _config_mtime(self) -> float:
+        try:
+            return self.config_path.stat().st_mtime
+        except OSError:
+            return 0.0
+
     def _on_periodic_usage_refresh(self, _):
+        # The `cas` command line writes the same config file; redraw when it did.
+        if self._config_mtime() != self._config_seen and not self._menu_open:
+            self._rebuild_menu()
         self._fetch_all_usage()
+
+    def _on_install_cli(self, _):
+        bundle = Path(str(NSBundle.mainBundle().bundlePath()))
+        if not (bundle / "Contents" / "MacOS" / "cas").exists():
+            rumps.alert(
+                title="Install Command Line Tool",
+                message="This works from the installed app. Open Code Agent Switcher from /Applications and try again.",
+            )
+            return
+        try:
+            shim, skill = install_shim(bundle, Path.home())
+        except OSError as exc:
+            rumps.alert(title="Could not install the command line tool", message=str(exc))
+            return
+        rumps.alert(
+            title="Command line tool installed",
+            message=(
+                f"Wrote {shim}\nWrote {skill}\n\n"
+                "Make sure ~/.local/bin is on your PATH, then try: cas status"
+            ),
+        )
 
     def _on_remove_account(self, sender):
         """Remove a saved account."""

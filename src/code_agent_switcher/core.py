@@ -10,6 +10,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from code_agent_switcher import backups, keychain
+from code_agent_switcher.codex_core import CodexCredentialsExpiredError, live_codex_email
 from code_agent_switcher.config import (
     find_account,
     ref_email,
@@ -46,6 +47,15 @@ CLAUDE_SESSION_EXPIRED_MESSAGE = (
 
 class ClaudeCredentialsExpiredError(RuntimeError):
     """Raised when saved Claude tokens have been revoked or already consumed."""
+
+
+def is_expired_session(exc: BaseException) -> bool:
+    """True when a switch failed because the saved sign-in was revoked.
+
+    Worth its own dialog rather than the generic error alert: nothing is broken,
+    the account just needs signing in again, and the user can act on it from here.
+    """
+    return isinstance(exc, (ClaudeCredentialsExpiredError, CodexCredentialsExpiredError))
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
@@ -237,6 +247,48 @@ def live_claude_email() -> str | None:
         return None
     email = account.get("emailAddress")
     return email if isinstance(email, str) and email else None
+
+
+def live_active_ref(provider: str, config_path: Path = DEFAULT_CONFIG_PATH) -> str | None:
+    """Which saved account is signed in right now, and repair our record.
+
+    Reading `active` out of the config file made the selected-account marker
+    lie whenever anything signed in outside the app, and the click handler
+    used the same record to decide "you are already on this one" - so the
+    wrong row was marked and the right row did nothing.
+
+    The address alone is not enough to resolve it: a team seat and a
+    personal plan can share one, so the organisation decides between them
+    when ~/.claude.json records it.
+    """
+    try:
+        if provider == "claude":
+            email, org = live_claude_email(), live_claude_org()
+        else:
+            email, org = live_codex_email(), None
+    except Exception:
+        return None
+    if not email:
+        return None
+
+    candidates = [
+        a for a in load_accounts(config_path)
+        if a.provider == provider and a.email == email
+    ]
+    match = None
+    if org:
+        match = next((a for a in candidates if a.org_uuid == org), None)
+    if match is None:
+        match = next((a for a in candidates if not a.org_uuid), None)
+    if match is None and len(candidates) == 1:
+        match = candidates[0]
+    if match is None:
+        return None
+
+    recorded = get_active_account(config_path, provider=provider)
+    if (recorded.ref if recorded else None) != match.ref:
+        set_active_account(match.ref, config_path, provider=provider)
+    return match.ref
 
 
 def _write_oauth_account(oauth_account: dict) -> None:

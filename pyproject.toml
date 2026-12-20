@@ -32,6 +32,7 @@ Repository = "https://github.com/cdudek/code-agent-switcher"
 
 [project.scripts]
 code-agent-switcher = "code_agent_switcher.app:main"
+cas = "code_agent_switcher.cli:main"
 
 [tool.setuptools.dynamic]
 version = {attr = "code_agent_switcher.__version__"}

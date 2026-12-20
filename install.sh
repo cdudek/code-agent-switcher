@@ -62,6 +62,10 @@ say "Installing to $TARGET"
 cp -R "dist/$APP" "$TARGET"
 xattr -dr com.apple.quarantine "$TARGET" 2>/dev/null || true
 
+say "Installing the cas command"
+./.venv/bin/python -m code_agent_switcher.cli install-shim "$TARGET"
+case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) say "Add ~/.local/bin to your PATH to use cas." ;; esac
+
 say "Launching"
 open "$TARGET"
 say "Done. Code Agent Switcher $(./.venv/bin/python -c 'from code_agent_switcher import __version__;print(__version__)') is in your menu bar."
