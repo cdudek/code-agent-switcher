@@ -9,7 +9,7 @@ The `cas` command controls the Code Agent Switcher menu bar app. It needs the ap
 
 1. Run `cas status --json`. For each provider (`claude`, `codex`) it lists the accounts with `active`, `usage.windows[].used_percent`, `usage.headroom_percent`, and `suggested_switch`, the account with the most room.
 2. Ask the user before switching, unless they already asked for it. Name the account you propose and its headroom.
-3. Run `cas switch <email>` (add `--provider claude|codex` if the address exists on both). If one address has several accounts it fails and lists their refs; pass the ref instead.
+3. Run `cas switch <target>`. The target is the account's `ref` from `cas status --json` (always unique), or for people: an email, part of the org name, or the plan. Add `--provider claude|codex` if it matches on both.
 
 ## The switch applies to new sessions
 

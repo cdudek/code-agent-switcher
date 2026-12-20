@@ -93,10 +93,10 @@ The app ships a `cas` command, so you or an agent can switch accounts from a ter
 ```bash
 cas list [--json]                          # accounts, the live one marked
 cas status [--json] [--provider claude|codex]   # usage per account
-cas switch <email-or-ref> [--provider claude|codex] [--yes] [--json]
+cas switch <email|org|plan|ref> [--provider claude|codex] [--yes] [--json]
 ```
 
-An address with two accounts (a team seat and a personal plan) needs the ref from `cas list`; `name@x.com#` picks the first one. Exit codes: 0 ok, 1 error, 2 unknown or ambiguous account, 3 the saved sign-in ended (add the account again in the app).
+When several accounts share one address (team seats and a personal plan), name the one you want by part of its org name or its plan: `cas switch ramp`, `cas switch max`. Exit codes: 0 ok, 1 error, 2 unknown or ambiguous account, 3 the saved sign-in ended (add the account again in the app).
 
 A switch applies to **new** sessions only. Running Claude Code sessions keep their old account, and one refreshing its token can switch it back, so `cas switch` warns on stderr and never asks. Restart Claude Code after switching.
 

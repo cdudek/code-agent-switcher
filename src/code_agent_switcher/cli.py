@@ -136,17 +136,26 @@ def cmd_status(args, config_path: Path) -> int:
 
 
 def _resolve(accounts: list[AccountInfo], target: str, provider: str | None) -> list[AccountInfo]:
-    """Accounts a target names: an address, or a ref such as `a@x.com#<org>`.
+    """Accounts a target names: a ref, an address, a plan, or part of an org name.
 
-    The first account saved on an address has the bare address as its ref, so
-    a trailing `#` (`a@x.com#`) names it when the bare address is ambiguous.
+    Several accounts often share one address (team seats and a personal plan),
+    so the org name ("Ramp", "Reviews") or plan ("max") is what tells them apart.
+    The most exact kind of match wins: ref, then address, org name, plan, and
+    only then part of an org name.
     """
     pool = [a for a in accounts if provider in (None, a.provider)]
-    if target.endswith("#"):
-        return [a for a in pool if a.ref == target[:-1]]
-    if "#" in target:
-        return [a for a in pool if a.ref == target]
-    return [a for a in pool if a.email.lower() == target.lower()]
+    t = target.strip().lower()
+    for matches in (
+        # A bare address is also the first account's ref; it must stay ambiguous.
+        [a for a in pool if "#" in t and a.ref.lower() == t],
+        [a for a in pool if a.email.lower() == t],
+        [a for a in pool if (a.org_name or "").lower() == t],
+        [a for a in pool if (a.subscription_type or "").lower() == t],
+        [a for a in pool if t and t in (a.org_name or "").lower()],
+    ):
+        if matches:
+            return matches
+    return []
 
 
 def cmd_switch(args, config_path: Path) -> int:
@@ -155,11 +164,11 @@ def cmd_switch(args, config_path: Path) -> int:
         _err(f"No saved account matches {args.target}. Run `cas list` to see them.")
         return EXIT_USAGE
     if len(matches) > 1:
-        _err(f"{args.target} matches {len(matches)} accounts. Name one (append # to pick "
-             "an address's first account, or add --provider):")
+        _err(f"{args.target} matches {len(matches)} accounts. Name one by part of its "
+             "org name, its plan, or add --provider:")
         for a in matches:
-            _err(f"  {a.provider}: {a.ref}{'' if '#' in a.ref else '#'}  "
-                 f"({', '.join(x for x in (a.subscription_type, a.org_name) if x)})")
+            _err(f"  {a.provider}: {', '.join(x for x in (a.org_name, a.subscription_type) if x)}"
+                 f"  [{a.ref}]")
         return EXIT_USAGE
     account = matches[0]
 
@@ -224,7 +233,8 @@ def _build_parser() -> argparse.ArgumentParser:
     add("list", "saved accounts, the active one marked")
     add("status", "active account and usage per account")
     switch = add("switch", "switch to an account by email or ref")
-    switch.add_argument("target", help="email address, or a ref like a@x.com#<org>")
+    switch.add_argument(
+        "target", help="email, part of the org name, plan (e.g. max), or a ref from `cas list`")
     switch.add_argument("--yes", action="store_true", help="skip the running-sessions warning")
     shim = sub.add_parser("install-shim")  # used by install.sh; not for people
     shim.add_argument("bundle", type=Path)

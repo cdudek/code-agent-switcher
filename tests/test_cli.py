@@ -115,14 +115,28 @@ class TestSwitch:
         code, _, _ = _run(config, capsys, "switch", "dual@x.com#ORG2")
         assert code == 0 and fakes["claude"] == ["dual@x.com#ORG2"]
 
-    def test_ambiguous_email_lists_refs(self, config, capsys, fakes):
+    def test_ambiguous_email_lists_org_names(self, config, capsys, fakes):
         code, _, err = _run(config, capsys, "switch", "dual@x.com")
         assert code == 2 and fakes["claude"] == []
-        assert "dual@x.com#ORG2" in err and "dual@x.com#" in err
+        assert "Acme" in err and "Me" in err
 
-    def test_trailing_hash_names_the_first_account(self, config, capsys, fakes):
-        code, _, _ = _run(config, capsys, "switch", "dual@x.com#")
+    def test_by_part_of_org_name(self, config, capsys, fakes):
+        code, _, _ = _run(config, capsys, "switch", "acm")
         assert code == 0 and fakes["claude"] == ["dual@x.com"]
+
+    def test_exact_org_name_beats_a_longer_one_containing_it(self, tmp_path, capsys, fakes):
+        # "OMR I" is inside "OMR II ..." too; typing it in full must still pick OMR I.
+        path = tmp_path / "accounts.json"
+        save_accounts([
+            _acct("me@x.com", org="OMR I"),
+            _acct("me@x.com", slot="O2", org="OMR II - Ramp"),
+        ], path)
+        code, _, _ = _run(path, capsys, "switch", "omr i")
+        assert code == 0 and fakes["claude"] == ["me@x.com"]
+
+    def test_by_plan(self, config, capsys, fakes):
+        code, _, _ = _run(config, capsys, "switch", "pro")
+        assert code == 0 and fakes["claude"] == ["b@x.com"]
 
     def test_address_on_both_providers_is_ambiguous_until_provider_given(self, config, capsys, fakes):
         # a@x.com is live on claude, so pick the codex one through --provider.
