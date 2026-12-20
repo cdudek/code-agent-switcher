@@ -45,6 +45,9 @@ OPTIONS = {
     "includes": ["objc", "Foundation", "AppKit"],
     "excludes": ["pytest", "_pytest", "pygments", "iniconfig", "pluggy", "setuptools.tests"],
     "resources": ["src/code_agent_switcher/resources"],
+    # A second executable, Contents/MacOS/cas: py2app names it after the script,
+    # which is why cas.py exists beside cli.py.
+    "extra_scripts": ["src/code_agent_switcher/cas.py"],
 }
 
 setup(

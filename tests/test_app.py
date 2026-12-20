@@ -80,29 +80,24 @@ class TestExpiredSessionCopy:
             assert word not in low, f"{word!r} is developer language, not user language"
 
 
-class _Stub:
-    """Just enough of the app to call _live_active_ref unbound."""
-    config_path = "/nowhere/accounts.json"
-
-
 class TestLiveActiveEmail:
     """The selected-account dot follows the live sign-in, not our own record."""
 
     def _run(self, monkeypatch, *, live, recorded, saved, live_org="", orgs=None):
-        import code_agent_switcher.app as app
+        import code_agent_switcher.core as core
         written = []
         orgs = orgs or {}
-        monkeypatch.setattr(app, "live_claude_email", lambda: live)
-        monkeypatch.setattr(app, "live_claude_org", lambda: live_org or None)
-        monkeypatch.setattr(app, "get_active_account",
+        monkeypatch.setattr(core, "live_claude_email", lambda: live)
+        monkeypatch.setattr(core, "live_claude_org", lambda: live_org or None)
+        monkeypatch.setattr(core, "get_active_account",
                             lambda path, provider: _Account(recorded) if recorded else None)
-        monkeypatch.setattr(app, "load_accounts",
+        monkeypatch.setattr(core, "load_accounts",
                             lambda path: [_Account(e, org_uuid=orgs.get(i, ""),
                                                    slot=orgs.get(i, ""))
                                           for i, e in enumerate(saved)])
-        monkeypatch.setattr(app, "set_active_account",
+        monkeypatch.setattr(core, "set_active_account",
                             lambda email, path, provider: written.append(email))
-        result = app.ClaudeSwitcherApp._live_active_ref(_Stub(), "claude")
+        result = core.live_active_ref("claude", "/nowhere/accounts.json")
         return result, written
 
     def test_live_sign_in_wins_over_the_record(self, monkeypatch):

@@ -7,6 +7,11 @@ from datetime import datetime, timezone
 
 from code_agent_switcher import keychain
 from code_agent_switcher.usage_state import UsageState, UsageWindow
+from code_agent_switcher.codex_usage import (
+    codex_usage_state,
+    fetch_active_codex_usage,
+    fetch_codex_usage_for_account,
+)
 from code_agent_switcher.core import snapshot_service
 
 USAGE_URL = "https://api.anthropic.com/oauth/usage"
@@ -240,6 +245,33 @@ def claude_usage_state(usage: dict | None, reason: str | None = None) -> UsageSt
                           reason=reason or "the API returned no windows")
 
     return UsageState(available=True, display=" | ".join(parts), windows=tuple(windows))
+
+
+def fetch_account_usage_state(account, is_live: bool) -> UsageState:
+    """One account's usage reading, for either provider; never raises.
+
+    The live account is read through the live session, not its saved snapshot,
+    which goes stale the moment the CLI refreshes its own token.
+    """
+    try:
+        if account.provider == "claude":
+            usage, reason = (
+                fetch_active_usage_detail()
+                if is_live
+                else fetch_usage_detail_for_account(account.ref)
+            )
+            return claude_usage_state(usage, reason)
+        if account.provider == "codex":
+            usage = (
+                fetch_active_codex_usage()
+                if is_live
+                else fetch_codex_usage_for_account(account.email)
+            )
+            return codex_usage_state(usage)
+    except Exception:
+        pass
+    return UsageState(available=False, display="Usage unavailable",
+                      reason="the app hit an unexpected error")
 
 
 def format_usage(usage: dict | None) -> str:
